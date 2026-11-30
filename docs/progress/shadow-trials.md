@@ -131,6 +131,36 @@ python scripts/export_mask_preview.py "$frames" "$base/review-preview/confirmed-
 
 对平台、较低远处、高墙三组同名掩码取逐像素最大值，得到 `confirmed-branches/masks` 内的联合阴影掩码及 `confirmed-branches/stats.csv`。65 帧均检查为 320 × 180 的 0/255 掩码。第 19 帧为空，第 20–22 帧只有高墙分支，直到第 23 帧近平台确有重复候选才恢复。视频保存在本地，确认后可按需清理并用掩码重建。
 
+#### 剔除远处地面误选与重叠轮廓核对
+
+用户在预览中发现靠近 3 秒的远处地面误标，以及重叠阴影中人物轮廓不准。第 29、30 帧（约 2.42、2.50 秒）实查有一块远离此前平台候选的路沿暗区，分别 27 和 66 像素。原规则使用上一帧的全部候选来判持续性，未接纳为输出的暗区也可能让新区域通过。
+
+新增 `--follow-radius 12`，近平台重检启动后只接纳上一帧已接受区域的 12 像素邻域。此样片的空间约束仅改动第 29、30 帧，恰好剔除上述两片，共 93 像素。再用 `--split-confidence` 把后段候选按同像素亮度证据分开：早期和近期参考都支持同一像素时保留为核心，只有临近像素支持时存入不确定掩码。空间限制和核心筛选是两项独立改动。正常支路与前段近平台输出沿用原结果。
+
+| 帧 | 空间约束后的候选 | 同像素支持的核心 | 待确认像素 |
+| --- | ---: | ---: | ---: |
+| 26 | 68 | 34 | 34 |
+| 29 | 116 | 75 | 41 |
+| 30 | 115 | 82 | 33 |
+| 32 | 112 | 66 | 46 |
+
+核心掩码会更保守，可能遗漏真实投影边缘。同时变暗只能提供像素证据，无法直接确定重叠区域内阴影属于谁。暂无轮廓标注，不能用面积下降推断轮廓准确率提升。65 帧核心与待确认区逐像素互斥，二者并集均在原候选内。预览中绿色为平台核心，橙色为待确认边界，紫色为原远处投影。
+
+```bash
+base=outputs/shadow-cross-scene
+frames=datasets/processed/shadow-cross-scene/frames
+review=$base/platform-contour-review
+python src/shadow_detection/recover_shadow_episode.py "$base/delayed-local" \
+  "$base/delayed-upper-opened" "$base/person/masks" "$base/platform-auto-backfill/masks" "$review" \
+  --follow-radius 12 --split-confidence
+python scripts/export_mask_preview.py "$frames" "$base/review-preview/contour-confidence.mp4" --fps 12 \
+  --layer Platform-core "$review/masks" lime --layer Uncertain "$review/uncertain" orange \
+  --layer Early-far "$base/wall-height/gated/masks" magenta \
+  --layer Upper-wall "$base/upper-opened-seed/gated-confirmed-pair/masks" magenta
+```
+
+对比分镜在 `platform-contour-review/comparison.jpg`，逐帧数据在同目录的 `stats.csv`。预览 MP4 约 187 KiB，全部 65 帧通过解码。
+
 ### 远墙与近平台的分支对照
 
 此历史对照按当时的第 9 帧远墙位置和第 10 帧近平台位置分别搜索。把候选高度范围开放为 `--height-range LOW HIGH`，设定远墙分支为 30%–45%，沿用近平台的 45%–85%。百分比是候选中心在人物框内相对顶部的图像高度，用作搜索先验。两个分支复用同一个人物点击与局部亮度对齐，独立确认并传播，最后逐帧取并集。墙面归属以最新更正为准。
