@@ -64,6 +64,8 @@ def main():
                         help="On the first evidence gap, retain only overlap with the last trusted mask")
     parser.add_argument("--backfill-evidence", type=Path,
                         help="Offline only: restore up to two frames before the confirmed seed")
+    parser.add_argument("--weak-tail-evidence", type=Path,
+                        help="After SAM goes empty, retain corroborated anchor pixels for up to two frames")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     masks = args.output / "masks"
@@ -71,7 +73,7 @@ def main():
     frames = sorted(args.frames.glob("*.jpg"))
     if not 0 <= args.start < len(frames):
         parser.error("start frame index is out of range")
-    indices = {args.start - 2, args.start - 1, args.start, args.start + 4, 17, 18, 19, 23, 32, len(frames) - 1}
+    indices = {args.start - 2, args.start - 1, args.start, args.start + 4, 16, 17, 18, 19, 23, 32, len(frames) - 1}
     earlier_masks = {}
     if args.backfill_evidence:
         name = f"{frames[args.start].stem}.png"
@@ -95,6 +97,7 @@ def main():
         result = np.zeros_like(raw)
         recovered = False
         bridged = False
+        weak_tail = False
         if i in earlier_masks:
             result = earlier_masks[i]
         elif i == args.start:
@@ -122,12 +125,17 @@ def main():
                 if args.one_frame_bridge and missed == 0:
                     result = raw & anchor
                     bridged = bool(result.any())
+                if args.weak_tail_evidence and missed < 2 and not raw.any():
+                    confirmed = anchor & read_mask(args.weak_tail_evidence / name)
+                    if confirmed.sum() >= 5:
+                        result = confirmed
+                        weak_tail = True
                 missed += 1
                 if missed >= (6 if args.person_masks else 3):
                     anchor = None
         Image.fromarray(result.astype(np.uint8) * 255).save(masks / name)
         stats.append((i, int(raw.sum()), int(evidence.sum()), int(result.sum()), recovered, bridged,
-                      i in earlier_masks))
+                      i in earlier_masks, weak_tail))
         if i in indices:
             with Image.open(path) as image:
                 frame = image.convert("RGB")
@@ -146,7 +154,7 @@ def main():
     with (args.output / "stats.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(("frame", "sam_pixels", "evidence_pixels", "retained_pixels",
-                         "reacquired", "bridged", "backfilled"))
+                         "reacquired", "bridged", "backfilled", "weak_tail"))
         writer.writerows(stats)
 
 

@@ -94,6 +94,14 @@ python src/shadow_detection/gated_platform_trial.py "$frames" "$wall/sam/masks" 
 
 实测远墙输出在 `wall-height/gated/masks`，近平台在 `platform-auto-backfill/masks`。对同名二值 PNG 取像素最大值即可得到并集。本次在 `two-surfaces` 中保存并集、逐帧 CSV 和放大对照 `onset-comparison.png`，紫色为远墙，绿色为近平台。
 
+#### 黄色墙面弱证据延续
+
+用户确认第 15 帧黄色墙面仍可见目标投影，因此原远墙分支至少漏掉了第 15 帧。该帧 SAM 掩码为空，原局部变暗候选也未覆盖上一可信墙面区域。改用一像素对齐细化且保留开运算前的候选，可以在这块区域内找回少量变暗证据。
+
+新增可选 `--weak-tail-evidence`。SAM 失去掩码且常规亮度校验未留下结果时，最多连续两帧输出弱证据和上一可信掩码的交集。交集至少 5 像素，且不更新可信位置或重置缺失计数。当前样片只在远墙分支启用，近平台分支复用原输出。可将上一段远墙复现的最终命令加上 `--weak-tail-evidence "$base/delayed-fine-thin"`，其中该证据目录由 delayed_trial.py 使用 `--near-edge --local-reference --fine-align --preserve-thin` 得到。
+
+65 帧回归核对显示，远墙只在第 15、16 帧改变，分别增加 8 和 5 个候选像素，第 17 帧起为空。新并集在第 9–18 帧有输出，第 19 帧起保持为空。第 15 帧补回的是墙面已确认可见位置附近的小块候选，未做轮廓精度评估。第 16 帧是否仍有真实投影、第 17 帧是否应该清空仍待核对。局部放大对照和两个分支的并集在 `two-surfaces-weak-tail`。
+
 ### 自动选择延迟种子
 
 在既有局部变暗候选上使用 [select_delayed_seed.py](../../src/shadow_detection/select_delayed_seed.py)。按四邻域拆分候选，移除人物像素，筛选达到最小面积且中心位于人物高度 45%–85% 的区域。候选需与前一帧区域在 3 像素容差内重叠至少较小区域的 30%，才使用当前帧初始化。该策略面向可见投影落在较高表面的样片，参数使用本段视频已有结果确定。
