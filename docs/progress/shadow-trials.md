@@ -67,7 +67,7 @@ SAM 推理沿用现有 GPU 环境。规则与对照脚本主要依赖 Pillow 和
 
 ### 黄色墙面标注更正
 
-用户重新确认黄色墙面上的目标投影约在第 20 帧才出现，此前没有该处投影。这条更正覆盖之前对第 9、15 帧黄色墙面的归属判断。墙面分支在第 9–14 帧的输出和弱证据延续新增的第 15、16 帧均应作为该表面的误检记录。历史输出从第 17 帧起为空，未处理约第 20 帧才出现的投影。近平台从第 19 帧起为空的结果只反映平台分支。
+用户重新确认黄色高墙上的目标投影约在第 20 帧才出现，此前没有该处投影。第 9 帧的较低远处投影后来通过橙色诊断候选单独确认，归入另一个分支。把第 9–14 帧的远处低位选区归为黄色高墙，以及据此延续到第 15、16 帧，属于错误归属。历史近平台分支从第 19 帧起为空，后来另行检验平台是否再次出现投影。
 
 对第 18–24 帧另做局部放大对照。第 20 帧在旧墙面标记的屏幕坐标邻域内，一像素细化的早期背景候选为 0 像素，最近三帧背景中至少两帧支持的变暗候选为 11 像素。对照中仍存在墙沿和纹理边界的杂点，旧坐标邻域不视为第 20 帧真值。结果位于 `outputs/shadow-cross-scene/wall-onset-recheck/candidate-review.png`。第 20 帧附近需要新的位置标记，才能区分实际投影与边缘配准误差。
 
@@ -104,6 +104,32 @@ python scripts/export_mask_preview.py "$frames" "$base/review-preview/high-wall-
 ```
 
 MP4 左侧是原画面，右侧以半透明颜色叠加候选，绿色为近平台、紫色为高处墙面。导出脚本逐帧直接送入 FFmpeg。成片经全量解码验证，共 65 帧、12 FPS、约 5.42 秒、189482 字节。确认后可只删除 MP4，需要时用原掩码重新生成。
+
+#### 前段远处与后段近处漏标核对
+
+用户在视频预览中指出前段远处和后段近处都有漏标。紫色高处黄色墙面分支的当前输出只在第 20–29 帧，绿色平台分支只在第 10–18 帧。先保留它们的既有时间范围，同时独立展示两个待确认区域。橙色为早期远处旧候选，第 9–14 帧有输出，需确认是否对应黄色高墙之外的另一表面。青色为后段近处的诊断候选，从早期局部和近期局部变暗的近邻交集中筛选人物高度 45%–85% 内连续出现的分量，在第 23–35 帧和第 56–61 帧非空。第 23、26、32 帧可见靠近人物的浅色台面有候选，其他背景边缘也有响应。待用户提供归属确认或位置后，再决定是否启用第二次初始化。诊断候选不进入联调掩码。
+
+诊断预览和分镜分别位于 `outputs/shadow-cross-scene/gap-review/gap-review.mp4` 和 `gap-contact-sheet.jpg`。视频仍为原画面与候选并排，两种新增颜色仅用于核对。
+
+#### 确认分支合并与近平台首次重检
+
+用户确认诊断视频所展示的前段较低远处位置和后段近平台位置正确。保留两次由不同搜索条件得到的远处输出，各自为第 9–14 帧的较低远处区域和第 20–29 帧的黄色高墙区域。两段独立存在，不使用此前在第 15、16 帧得到的弱证据延续。
+
+新增 [recover_shadow_episode.py](../../src/shadow_detection/recover_shadow_episode.py)，用早期局部变暗掩码与扩张 2 像素的近期局部掩码的交集生成候选。再保留合适相对高度、面积足够且与上帧候选近邻相交的区域。原平台输出结束后，脚本只接纳第一段连续得到证据支持的候选。该策略保持第 10–18 帧原结果、第 19–22 帧为空、第 23–35 帧重新输出。第 56–61 帧仍有诊断响应，但未在这轮预览确认，未并入。此对照只确认了代表性位置，尚无逐帧边界或准确消失帧标注。
+
+```bash
+base=outputs/shadow-cross-scene
+frames=datasets/processed/shadow-cross-scene/frames
+python src/shadow_detection/recover_shadow_episode.py "$base/delayed-local" \
+  "$base/delayed-upper-opened" "$base/person/masks" "$base/platform-auto-backfill/masks" \
+  "$base/platform-first-return"
+python scripts/export_mask_preview.py "$frames" "$base/review-preview/confirmed-branches.mp4" --fps 12 \
+  --layer Platform "$base/platform-first-return/masks" lime \
+  --layer Early-far "$base/wall-height/gated/masks" magenta \
+  --layer Upper-wall "$base/upper-opened-seed/gated-confirmed-pair/masks" magenta
+```
+
+对平台、较低远处、高墙三组同名掩码取逐像素最大值，得到 `confirmed-branches/masks` 内的联合阴影掩码及 `confirmed-branches/stats.csv`。65 帧均检查为 320 × 180 的 0/255 掩码。第 19 帧为空，第 20–22 帧只有高墙分支，直到第 23 帧近平台确有重复候选才恢复。视频保存在本地，确认后可按需清理并用掩码重建。
 
 ### 远墙与近平台的分支对照
 
