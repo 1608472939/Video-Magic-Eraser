@@ -222,6 +222,16 @@ python scripts/export_mask_preview.py "$frames" "$base/review-preview/platform-c
 
 结果保存于 `platform-gap-closure`，其中 `gap-only` 是新版与原补全掩码的差集，`annotated-review.jpg` 对照第 10、27、32 帧，`annotation-check.csv` 保存量化记录。带帧号 MP4 为 `review-preview/platform-gap-check.mp4`，绿色表示上一版、青色表示这轮补缝、紫色表示远处，65 帧全量解码通过。
 
+#### 尾段上身候选保留
+
+用户在近平台投影即将消失时观察到上身区域先丢失。第 35 帧的基础平台候选只剩 y=109–113 一带，候选上边缘的 10% 分位数比前两帧低至少 11 像素，连带限制了扩展搜索的上界。测试了三种继续向上找回证据的方案：只用保守后续亮度证据得到 41 像素，使用早期与后续同像素变暗或保守亮度证据得到 65，允许后续证据近邻时得到 143。选用 65 像素的严格方案供核对。
+
+在补全脚本中增加 `--retain-upper`。仅针对有不确定区的重检分支，如果当前锚点上边缘较前两帧均下落至少 6 像素，则在前两帧锚点的近邻交集内开一个限定区域。新增位置须高于常规搜索带、避开人物，同时有同像素早期与后续亮度支持，或保守的后续亮度证据。每轮记录的仍是原始锚点，新增像素不回传，当前锚点清空时也不恢复。
+
+真实运行沿用 `--recover-thin --close-gaps`，另加 `--retain-upper`。65 帧逐像素对照只改了第 35 帧，新增 65 像素，外接框为 x=190–206、y=87–98（含边界）。前段及第 36 帧后的输出逐像素一致，第 29、30 帧的远处误选未出现。第 35 帧仍无上身轮廓标注，本轮是尾段补回候选的诊断，未替换已冻结的修复联调掩码。
+
+输出在 `platform-upper-tail`，含掩码、`upper-only` 前后差集、逐帧统计和第 33–36 帧放大对比 `comparison.jpg`。带帧号的 MP4 保存为 `review-preview/platform-upper-tail.mp4`。绿色表示原平台输出，青色表示补回候选，远处仍用紫色。
+
 #### 人工核对后的联调基线
 
 用户观看补缝版后反馈商铺样片已基本准确。以提交 `d64e21f` 的实验参数冻结这段样片用于首次修复联调。先合并 `platform-gap-closure/masks` 的近平台结果、`wall-height/gated/masks` 的早期远处结果，以及 `upper-opened-seed/gated-confirmed-pair/masks` 的高墙结果。再取整段人物掩码与合并阴影掩码的并集。

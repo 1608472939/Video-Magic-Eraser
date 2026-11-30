@@ -1,6 +1,7 @@
 """Refine active platform masks with evidence from later, aligned frames."""
 
 import argparse
+from collections import deque
 import csv
 from pathlib import Path
 
@@ -25,6 +26,17 @@ def later_support(current, person, references):
     return votes >= 2, stable >= 2
 
 
+def upper_context(anchor, previous, radius):
+    if len(previous) < 2 or not all(mask.any() for mask in previous):
+        return np.zeros_like(anchor)
+    rows = np.nonzero(anchor)[0]
+    previous_top = max(np.quantile(np.nonzero(mask)[0], 0.10) for mask in previous)
+    if np.quantile(rows, 0.10) - previous_top < 6:
+        return np.zeros_like(anchor)
+    higher = np.arange(anchor.shape[0])[:, None] < rows.min() - radius
+    return higher & dilate(previous[0], radius) & dilate(previous[1], radius)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("frames", "people", "early", "core", "uncertain", "output"):
@@ -35,6 +47,8 @@ def main():
                         help="Allow future-supported fine edges within two pixels of the anchor")
     parser.add_argument("--close-gaps", action="store_true",
                         help="Bridge small gaps without extending beyond the allowed platform neighborhood")
+    parser.add_argument("--retain-upper", action="store_true",
+                        help="Recover supported upper pixels when the late platform anchor drops")
     args = parser.parse_args()
     if args.anchor_radius < 0 or args.support_radius < 0:
         parser.error("radii must be nonnegative")
@@ -55,6 +69,7 @@ def main():
     masks.mkdir(parents=True, exist_ok=False)
     additions.mkdir()
     stats = []
+    history = deque(maxlen=2)
     for index, frame in enumerate(frames):
         name = f"{frame.stem}.png"
         current, person = observations[index]
@@ -66,6 +81,7 @@ def main():
         anchor = core | uncertain
         added = np.zeros_like(core)
         gap_pixels = 0
+        upper_pixels = 0
         if anchor.any():
             future, stable = later_support(current, person, observations[index + 4:index + 9])
             nearby = dilate(anchor, args.anchor_radius)
@@ -81,13 +97,20 @@ def main():
                 gaps = closed & nearby & ~person & ~expanded
                 added |= gaps
                 gap_pixels = int(gaps.sum())
+            if args.retain_upper and uncertain.any():
+                higher = upper_context(anchor, history, args.anchor_radius)
+                restored = higher & ~person & (stable | (early & future))
+                added |= restored
+                upper_pixels = int(restored.sum())
+        if args.retain_upper:
+            history.append(anchor)
         Image.fromarray((core | added).astype(np.uint8) * 255).save(masks / name)
         Image.fromarray(added.astype(np.uint8) * 255).save(additions / name)
-        stats.append((frame.stem, int(core.sum()), int(added.sum()), gap_pixels))
+        stats.append((frame.stem, int(core.sum()), int(added.sum()), gap_pixels, upper_pixels))
 
     with (args.output / "stats.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
-        writer.writerow(("frame", "core_pixels", "added_pixels", "gap_pixels"))
+        writer.writerow(("frame", "core_pixels", "added_pixels", "gap_pixels", "upper_tail_pixels"))
         writer.writerows(stats)
 
 
