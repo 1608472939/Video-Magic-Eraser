@@ -5,12 +5,14 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 
-def preview_frame(frame, mask_layers, stem):
+HEADER_HEIGHT = 46
+
+
+def preview_frame(frame, mask_layers, stem, seconds, frame_font):
     width, height = frame.size
-    header = 24
     overlay = frame
     for label, folder, color in mask_layers:
         with Image.open(folder / f"{stem}.png") as source:
@@ -20,14 +22,16 @@ def preview_frame(frame, mask_layers, stem):
         tint = Image.blend(overlay, Image.new("RGB", frame.size, color), 0.55)
         overlay = Image.composite(tint, overlay, mask)
 
-    panel = Image.new("RGB", (2 * width, height + header), "#19222d")
-    panel.paste(frame, (0, header))
-    panel.paste(overlay, (width, header))
+    panel = Image.new("RGB", (2 * width, height + HEADER_HEIGHT), "#19222d")
+    panel.paste(frame, (0, HEADER_HEIGHT))
+    panel.paste(overlay, (width, HEADER_HEIGHT))
     draw = ImageDraw.Draw(panel)
-    draw.text((5, 5), f"Original  {stem}", fill="white")
+    for offset in (0, width):
+        draw.text((offset + 6, 3), f"FRAME {stem}", font=frame_font, fill="white")
+    draw.text((6, 30), f"Original  {seconds:.2f} s", fill="white")
     x = width + 5
     for label, _, color in mask_layers:
-        draw.text((x, 5), label, fill=color)
+        draw.text((x, 30), label, fill=color)
         x += round(draw.textlength(label)) + 12
     return panel
 
@@ -47,6 +51,7 @@ def main():
         parser.error("no numbered JPEG frames found")
     layers = [(label, Path(folder), ImageColor.getcolor(color, "RGB"))
               for label, folder, color in args.layer]
+    frame_font = ImageFont.load_default(size=20)
     with Image.open(frames[0]) as first:
         size = first.size
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -55,16 +60,17 @@ def main():
         command = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-f", "rawvideo", "-pixel_format", "rgb24",
-            "-video_size", f"{size[0] * 2}x{size[1] + 24}", "-framerate", str(args.fps),
+            "-video_size", f"{size[0] * 2}x{size[1] + HEADER_HEIGHT}", "-framerate", str(args.fps),
             "-i", "-", "-an", "-c:v", "libx264", "-crf", "24", "-pix_fmt", "yuv420p",
             "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-movflags", "+faststart", str(temporary),
         ]
         with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
-            for path in frames:
+            for index, path in enumerate(frames):
                 with Image.open(path) as image:
                     if image.size != size:
                         raise ValueError(f"inconsistent frame size at {path.name}")
-                    panel = preview_frame(image.convert("RGB"), layers, path.stem)
+                    panel = preview_frame(image.convert("RGB"), layers, path.stem,
+                                          index / args.fps, frame_font)
                 encoder.stdin.write(panel.tobytes())
             encoder.stdin.close()
             if encoder.wait() != 0:
