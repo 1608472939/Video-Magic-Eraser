@@ -65,6 +65,35 @@ SAM 推理沿用现有 GPU 环境。规则与对照脚本主要依赖 Pillow 和
 
 ## 商铺街道跨场景复测
 
+### 远墙与近平台的分支对照
+
+用户确认投影分成两处，远墙约在第 9 帧出现，近平台约在第 10 帧出现，并提供相应帧的黄色标记。原单支路只关注人物高度 45%–85% 的候选，漏掉远墙一侧。此次把候选高度范围开放为 `--height-range LOW HIGH`，按当前样片设定远墙分支为 30%–45%，沿用近平台的 45%–85%。百分比是候选中心在人物框内相对顶部的图像高度，用作搜索先验。两个分支复用同一个人物点击与局部亮度对齐，独立确认并传播，最后逐帧取并集。标注仅用于事后核对。
+
+| 分支 | 程序确认帧和种子面积 | 离线输出范围 | 首次输出和标记框交叠 |
+| --- | --- | --- | --- |
+| 远墙 | 第 11 帧，22 像素 | 第 9–14 帧 | 第 9 帧输出 9 像素，均位于标记外接框内 |
+| 近平台 | 第 12 帧，100 像素 | 第 10–18 帧 | 第 10 帧输出 11 像素，其中 9 个位于标记外接框内 |
+
+对两组首个输出像素，在前四帧局部对齐后排除无效参考，远墙共有 18 个有效像素与参考帧配对，亮度差中位数为 40.5；近平台有 41 个配对，中位数为 21。亮度用 0–255 灰度值，统计只针对已选像素。65 帧两分支掩码没有互相覆盖，第 0–8 帧、第 19–64 帧并集保持空。远墙第 15 帧清空尚缺人工核对，起始掩码也只覆盖粗标记的一部分。本实验依赖配置两段搜索高度，尚未实现自动发现表面数量或搜索高度。
+
+复用既有近平台回填结果和背景候选。远墙分支的复现命令如下。
+
+```bash
+frames=datasets/processed/shadow-cross-scene/frames
+base=outputs/shadow-cross-scene
+wall=$base/wall-height-repro
+python src/shadow_detection/select_delayed_seed.py "$base/delayed-local" "$base/person/masks" "$wall" \
+  --height-range 0.30 0.45
+start=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["prompt_frame"])' "$wall/selection.json")
+python scripts/sam2_smoke.py "$frames" weights/sam2.1_hiera_tiny.pt "$wall/sam" \
+  --mask "$wall/seed.png" --prompt-frame "$start"
+python src/shadow_detection/gated_platform_trial.py "$frames" "$wall/sam/masks" "$base/delayed-local" "$wall/gated" \
+  --start "$start" --person-masks "$base/person/masks" --support-masks "$base/delayed-near-edge" \
+  --one-frame-bridge --backfill-evidence "$base/delayed-thin"
+```
+
+实测远墙输出在 `wall-height/gated/masks`，近平台在 `platform-auto-backfill/masks`。对同名二值 PNG 取像素最大值即可得到并集。本次在 `two-surfaces` 中保存并集、逐帧 CSV 和放大对照 `onset-comparison.png`，紫色为远墙，绿色为近平台。
+
 ### 自动选择延迟种子
 
 在既有局部变暗候选上使用 [select_delayed_seed.py](../../src/shadow_detection/select_delayed_seed.py)。按四邻域拆分候选，移除人物像素，筛选达到最小面积且中心位于人物高度 45%–85% 的区域。候选需与前一帧区域在 3 像素容差内重叠至少较小区域的 30%，才使用当前帧初始化。该策略面向可见投影落在较高表面的样片，参数使用本段视频已有结果确定。

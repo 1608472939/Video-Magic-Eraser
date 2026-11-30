@@ -25,7 +25,7 @@ def components(mask):
         yield np.asarray(pixels)
 
 
-def elevated_candidates(evidence, person):
+def elevated_candidates(evidence, person, height_range=(0.45, 0.85)):
     rows = np.nonzero(person)[0]
     if not rows.size:
         return []
@@ -37,14 +37,14 @@ def elevated_candidates(evidence, person):
             continue
         y, x = pixels.T
         relative_height = (np.median(y) - top) / height
-        if 0.45 <= relative_height <= 0.85:
+        if height_range[0] <= relative_height <= height_range[1]:
             candidate = np.zeros_like(evidence)
             candidate[y, x] = True
             candidates.append(candidate)
     return candidates
 
 
-def select_seed(evidence_dir, people_dir):
+def select_seed(evidence_dir, people_dir, height_range=(0.45, 0.85)):
     paths = sorted(evidence_dir.glob("[0-9]*.png"))
     if not paths or any(path.stem != f"{index:05d}" for index, path in enumerate(paths)):
         raise ValueError("evidence must contain consecutive five-digit frame masks starting at 00000")
@@ -55,7 +55,7 @@ def select_seed(evidence_dir, people_dir):
         person = read_mask(people_dir / path.name)
         if evidence.shape != person.shape:
             raise ValueError(f"evidence and person mask sizes differ at frame {path.stem}")
-        candidates = elevated_candidates(evidence, person)
+        candidates = elevated_candidates(evidence, person, height_range)
         matches = []
         for candidate in candidates:
             area = int(candidate.sum())
@@ -78,9 +78,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("evidence", "people", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--height-range", nargs=2, type=float, metavar=("LOW", "HIGH"),
+                        default=(0.45, 0.85), help="Candidate center relative to target mask height")
     args = parser.parse_args()
+    low, high = args.height_range
+    if not 0 <= low < high <= 1:
+        parser.error("height range must satisfy 0 <= LOW < HIGH <= 1")
     args.output.mkdir(parents=True, exist_ok=False)
-    seed, report = select_seed(args.evidence, args.people)
+    seed, report = select_seed(args.evidence, args.people, args.height_range)
+    report["height_range"] = args.height_range
     if seed is not None:
         Image.fromarray(seed.astype(np.uint8) * 255).save(args.output / "seed.png")
     (args.output / "selection.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
