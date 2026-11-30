@@ -222,6 +222,12 @@ python scripts/export_mask_preview.py "$frames" "$base/review-preview/platform-c
 
 结果保存于 `platform-gap-closure`，其中 `gap-only` 是新版与原补全掩码的差集，`annotated-review.jpg` 对照第 10、27、32 帧，`annotation-check.csv` 保存量化记录。带帧号 MP4 为 `review-preview/platform-gap-check.mp4`，绿色表示上一版、青色表示这轮补缝、紫色表示远处，65 帧全量解码通过。
 
+#### 人工核对后的联调基线
+
+用户观看补缝版后反馈商铺样片已基本准确。以提交 `d64e21f` 的实验参数冻结这段样片用于首次修复联调。先合并 `platform-gap-closure/masks` 的近平台结果、`wall-height/gated/masks` 的早期远处结果，以及 `upper-opened-seed/gated-confirmed-pair/masks` 的高墙结果。再取整段人物掩码与合并阴影掩码的并集。
+
+已验证 65 个帧编号和同尺寸 320 × 180、0/255 二值掩码。联合掩码在第 9–18、20–35 帧共 26 帧增加了人物掩码之外的像素。原处理帧为 12 FPS。交接产物在 `outputs/shadow-cross-scene/member-b-baseline`，含 `shadow-masks`、`joint-masks` 和 `manifest.json`。成员 B 可用已有的 `person/masks` 和新联合掩码进行相同修复后端的两组对照。此人工确认针对当前样片的整体观感，仍保留第 27、32 帧轮廓误差记录。
+
 ### 远墙与近平台的分支对照
 
 此历史对照按当时的第 9 帧远墙位置和第 10 帧近平台位置分别搜索。把候选高度范围开放为 `--height-range LOW HIGH`，设定远墙分支为 30%–45%，沿用近平台的 45%–85%。百分比是候选中心在人物框内相对顶部的图像高度，用作搜索先验。两个分支复用同一个人物点击与局部亮度对齐，独立确认并传播，最后逐帧取并集。墙面归属以最新更正为准。
