@@ -177,6 +177,35 @@ python scripts/export_mask_preview.py "$frames" "$base/review-preview/contour-co
 
 [预览导出脚本](../../scripts/export_mask_preview.py) 更新为在左右两边显示醒目的五位源帧号，左边同时显示播放时刻。保持当前掩码重新导出 65 帧、12 FPS 的 `review-preview/contour-numbered.mp4`。已做全量解码，并抽出第 27 帧确认两侧均显示 FRAME 00027，左侧为 2.25 秒。
 
+#### 平台上身和腿部投影的补全
+
+用户指出二十余帧至三十余帧的平台上身投影未覆盖，腿部也只覆盖一部分，前段腿部同样偏小。对照显示早期背景在中段已经支持较多像素，但会误选平台边缘。近期参考同像素筛选过严。采用离线参考，在目标帧之后 4–8 帧寻找可见的同一表面，与当前帧做局部精细对齐，避开人物及不可用参考。在至少两帧支持时接受变暗证据。用对齐参考的 3 × 3 最暗邻居做保守比较，减少错位边缘带来的新增像素。新增区域只能在既有平台核心或不确定区附近，原平台核心保留。
+
+[expand_platform_coverage.py](../../src/shadow_detection/expand_platform_coverage.py) 分别保存最终试验掩码、仅新增部分和统计。对照先用半径 8 的位置范围与 1 像素的早晚证据容差，再用半径 10 和容差 3，最后增加 `--recover-thin`。这个选项仅在原锚点 2 像素内接纳至少两个后续参考支持的细边，仍在人物排除区域之外。临时诊断也尝试让疑似落影区域不参与配准，第 27 帧未改善，未纳入脚本。人工标注用于事后核对像素，未输入扩展。
+
+| 方案 | 第 10 帧标记外接框内输出 | 第 27 帧红色确定区命中（共 83） | 第 27 帧黄色不确定区交叠 |
+| --- | ---: | ---: | ---: |
+| 原核心 | 9 | 4 | 2 |
+| 窄范围 | 14 | 40 | 28 |
+| 较宽范围 | 14 | 55 | 52 |
+| 较宽范围加细边 | 20 | 60 | 53 |
+
+65 帧均验证为同尺寸二值掩码，新分支没有改变有输出的帧范围，也没有恢复第 29、30 帧远处路面上的旧误选。第 27 帧仍漏掉部分红区，未对黄色或标记之外的区域作真值假设。中段可见选区扩展到了平台上部和腿部附近，但完整上身边界缺少确定区轮廓。当前用扩展版作为待核对的预览，保留原核心与窄范围输出以便比较。此方法使用未来帧，适合离线成片。
+
+```bash
+base=outputs/shadow-cross-scene
+frames=datasets/processed/shadow-cross-scene/frames
+core=$base/platform-contour-review
+python src/shadow_detection/expand_platform_coverage.py "$frames" "$base/person/masks" \
+  "$base/delayed-local" "$core/masks" "$core/uncertain" "$base/platform-expanded-thin" --recover-thin
+python scripts/export_mask_preview.py "$frames" "$base/review-preview/platform-coverage.mp4" --fps 12 \
+  --layer Base "$core/masks" lime --layer Added "$base/platform-expanded-thin/added" cyan \
+  --layer Early-far "$base/wall-height/gated/masks" magenta \
+  --layer Upper-wall "$base/upper-opened-seed/gated-confirmed-pair/masks" magenta
+```
+
+窄范围对照用 `--anchor-radius 8 --support-radius 1`，较宽对照沿用默认半径并省略 `--recover-thin`。放大版分镜与核对表在 `coverage-iteration/coverage-comparison.jpg` 和 `coverage-iteration/annotation-check.csv`。带帧号的预览全量解码通过，约 205 KiB。
+
 ### 远墙与近平台的分支对照
 
 此历史对照按当时的第 9 帧远墙位置和第 10 帧近平台位置分别搜索。把候选高度范围开放为 `--height-range LOW HIGH`，设定远墙分支为 30%–45%，沿用近平台的 45%–85%。百分比是候选中心在人物框内相对顶部的图像高度，用作搜索先验。两个分支复用同一个人物点击与局部亮度对齐，独立确认并传播，最后逐帧取并集。墙面归属以最新更正为准。
