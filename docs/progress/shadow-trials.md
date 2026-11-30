@@ -65,6 +65,66 @@ SAM 推理沿用现有 GPU 环境。规则与对照脚本主要依赖 Pillow 和
 
 ## 商铺街道跨场景复测
 
+### 自动选择延迟种子
+
+在既有局部变暗候选上使用 [select_delayed_seed.py](../../src/shadow_detection/select_delayed_seed.py)。按四邻域拆分候选，移除人物像素，筛选达到最小面积且中心位于人物高度 45%–85% 的区域。候选需与前一帧区域在 3 像素容差内重叠至少较小区域的 30%，才使用当前帧初始化。该策略面向可见投影落在较高表面的样片，参数使用本段视频已有结果确定。
+
+第 0–10 帧没有通过筛选，第 11 帧出现单个候选，第 12 帧自动确认并输出 100 像素种子。选择过程只读人物掩码和背景变暗候选。事后检查，100 像素覆盖原人工辅助种子的全部 55 像素，另外 45 像素缺少轮廓标注。第 10 帧已有人工标记，算法仍未覆盖该帧，因此自动启动约晚 2 帧。
+
+从自动种子运行 SAM 2.1，并沿用双参考和单帧补偿，完整输出 65 张掩码。第 12–18 帧非空，第 18 帧为 24 像素，第 19–64 帧为空，第 23 帧无误重启。停止时机与人工确认吻合，像素级真值和独立样片验证仍待补充。SAM 阴影推理含加载与导出用时 16.48 秒，PyTorch 峰值已分配显存 1446.3 MiB。
+
+在项目根目录用现有 SAM 环境复现。下列命令复用已生成的人物掩码和两种背景候选。
+
+```bash
+frames=datasets/processed/shadow-cross-scene/frames
+base=outputs/shadow-cross-scene
+out=$base/platform-auto-repro
+python src/shadow_detection/select_delayed_seed.py "$base/delayed-local" "$base/person/masks" "$out"
+start=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["prompt_frame"])' "$out/selection.json")
+python scripts/sam2_smoke.py "$frames" weights/sam2.1_hiera_tiny.pt "$out/sam" \
+  --mask "$out/seed.png" --prompt-frame "$start"
+python src/shadow_detection/gated_platform_trial.py "$frames" "$out/sam/masks" "$base/delayed-local" "$out/gated" \
+  --start "$start" --person-masks "$base/person/masks" --support-masks "$base/delayed-near-edge" --one-frame-bridge
+```
+
+本次产物位于 `outputs/shadow-cross-scene/platform-auto`，含选择日志、SAM 原始结果、最终掩码、逐帧 CSV 和 `manual-vs-auto.jpg`。
+
+### 细投影恢复与离线回填
+
+用第 10 帧人工圈画的外接框作事后诊断。下表只统计候选与框的交叠，框中包含背景，不能作为像素级 IoU 或真实召回率。
+
+| 局部候选设置 | 第 10 帧全图候选像素 | 标记框内像素 | 自动种子确认帧 |
+| --- | ---: | ---: | ---: |
+| 原局部对齐与开运算 | 111 | 0 | 12 |
+| 一像素对齐细化 | 111 | 0 | 12 |
+| 保留开运算前的细候选 | 214 | 9 | 12 |
+| 对齐细化与保留细候选 | 213 | 9 | 12 |
+
+单独关闭开运算找回了标记框内少量证据，同时增加了全图杂点。折中方案用原候选确认种子，第 12 帧确认后最多向前回看两帧。先在最近可信位置的 3 像素邻域找经开运算的候选，至少 5 像素才能作为下一次回填位置。若证据不足，在同一邻域使用开运算前的候选，满足最小面积才输出并结束回看。向前传播状态、自动确认帧和停用规则沿用原版。实时输出仍在第 12 帧才确认，提前出现在成片中的候选属于离线回填。
+
+| 帧 | 原自动方案 | 加离线回填 |
+| --- | ---: | ---: |
+| 0–9 | 0 | 0 |
+| 10 | 0 | 11，9 个位于标记框内 |
+| 11 | 0 | 44 |
+| 12–18 | 有输出 | 逐像素一致 |
+| 19–64 | 0 | 0 |
+
+本轮复核了 65 张同尺寸二值掩码，只改变第 10、11 帧。第 23 帧维持拒绝误重启。放大预览中第 10 帧候选仍较零碎，第 11 帧还有邻近亮面上的零散选区。这两帧需要针对本次输出做精确轮廓核对，当前结果支持找回部分早期候选。
+
+在上文变量基础上复现下列对照。此处使用原局部参考结果和已有自动种子的 SAM 输出。
+
+```bash
+python src/shadow_detection/delayed_trial.py "$frames" "$base/person/masks" "$base/delayed-thin" \
+  --near-edge --local-reference --preserve-thin
+python src/shadow_detection/gated_platform_trial.py "$frames" "$base/platform-auto/sam/masks" \
+  "$base/delayed-local" "$base/platform-auto-backfill" \
+  --start 12 --person-masks "$base/person/masks" --support-masks "$base/delayed-near-edge" \
+  --one-frame-bridge --backfill-evidence "$base/delayed-thin"
+```
+
+`--fine-align` 用于第一组诊断对照，本样片的回填沿用原对齐参数。`platform-auto-backfill` 保存完整掩码、逐帧数据及人工圈画与回填的局部放大对照 `onset-review.png`。
+
 在双参考重检测对照上增加 gated_platform_trial.py 的 --one-frame-bridge。首次证据缺失时，只输出原始 SAM 掩码与上一可信掩码的交集，不更新可信位置。第 12–17 帧输出与双参考版一致，第 18 帧由 0 恢复到 19 像素，第 19–64 帧持续为空，且第 23 帧未重启。与人工确认的停止时刻一致，停止偏差由提前 1 帧变为 0 帧。第 18 帧未标像素级轮廓，无法评估这 19 像素的覆盖率。规则在当前样片上设计和验证，换片仍可能在阴影突然消失时多输出一帧。输出在 outputs/shadow-cross-scene/platform-bridge。
 
 用户确认第 18 帧为最后可见帧。以第 19 帧为首个不可见帧，保守停止版和双参考版均从第 18 帧起持续为空，提前 1 帧（12 FPS 下约 83 毫秒），漏掉最后一帧可见投影。双参考版同时避免了第 23 帧的误重启。这项判断来自人工可见性确认，未评估第 18 帧的像素级覆盖。

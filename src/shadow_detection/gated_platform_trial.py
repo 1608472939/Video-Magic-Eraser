@@ -33,6 +33,24 @@ def reacquire(evidence, anchor, movement, pending):
     return (stable if stable.sum() >= 12 else np.zeros_like(stable)), candidate
 
 
+def backfill(frames, start, anchor, evidence, weak_evidence):
+    """Recover up to two earlier frames after the seed has been confirmed."""
+    recovered = {}
+    for index in range(start - 1, max(-1, start - 3), -1):
+        name = f"{frames[index].stem}.png"
+        vicinity = nearby(anchor, 3)
+        strong = read_mask(evidence / name) & vicinity
+        if strong.sum() >= 5:
+            recovered[index] = strong
+            anchor = strong
+            continue
+        weak = read_mask(weak_evidence / name) & vicinity
+        if weak.sum() >= 5:
+            recovered[index] = weak
+        break
+    return recovered
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("frames", "track", "evidence", "output"):
@@ -44,12 +62,22 @@ def main():
                         help="Require recent-reference evidence when restarting a track")
     parser.add_argument("--one-frame-bridge", action="store_true",
                         help="On the first evidence gap, retain only overlap with the last trusted mask")
+    parser.add_argument("--backfill-evidence", type=Path,
+                        help="Offline only: restore up to two frames before the confirmed seed")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     masks = args.output / "masks"
     masks.mkdir(exist_ok=True)
     frames = sorted(args.frames.glob("*.jpg"))
-    indices = {args.start, args.start + 4, 17, 18, 19, 23, 32, len(frames) - 1}
+    if not 0 <= args.start < len(frames):
+        parser.error("start frame index is out of range")
+    indices = {args.start - 2, args.start - 1, args.start, args.start + 4, 17, 18, 19, 23, 32, len(frames) - 1}
+    earlier_masks = {}
+    if args.backfill_evidence:
+        name = f"{frames[args.start].stem}.png"
+        confirmed = read_mask(args.track / name) & read_mask(args.evidence / name)
+        if confirmed.any():
+            earlier_masks = backfill(frames, args.start, confirmed, args.evidence, args.backfill_evidence)
     previews, stats = [], []
     anchor = None
     missed = 0
@@ -67,7 +95,9 @@ def main():
         result = np.zeros_like(raw)
         recovered = False
         bridged = False
-        if i == args.start:
+        if i in earlier_masks:
+            result = earlier_masks[i]
+        elif i == args.start:
             result = raw & evidence
             anchor = result if result.any() else None
             anchor_person = person
@@ -96,7 +126,8 @@ def main():
                 if missed >= (6 if args.person_masks else 3):
                     anchor = None
         Image.fromarray(result.astype(np.uint8) * 255).save(masks / name)
-        stats.append((i, int(raw.sum()), int(evidence.sum()), int(result.sum()), recovered, bridged))
+        stats.append((i, int(raw.sum()), int(evidence.sum()), int(result.sum()), recovered, bridged,
+                      i in earlier_masks))
         if i in indices:
             with Image.open(path) as image:
                 frame = image.convert("RGB")
@@ -114,7 +145,8 @@ def main():
     sheet.save(args.output / "comparison.png")
     with (args.output / "stats.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
-        writer.writerow(("frame", "sam_pixels", "evidence_pixels", "retained_pixels", "reacquired", "bridged"))
+        writer.writerow(("frame", "sam_pixels", "evidence_pixels", "retained_pixels",
+                         "reacquired", "bridged", "backfilled"))
         writer.writerows(stats)
 
 

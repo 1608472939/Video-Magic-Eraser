@@ -8,18 +8,29 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 
-def align(reference, current, blocked):
+def align(reference, current, blocked, fine=False):
     height, width = current.shape
     shifts = range(-8, 9, 2)
+    area = np.s_[8:height-8:2, 8:width-8:2]
+
+    def cost(dy, dx):
+        shifted = np.s_[8+dy:height-8+dy:2, 8+dx:width-8+dx:2]
+        valid = ~(blocked[area] | reference[1][shifted])
+        if not valid.any():
+            return float("inf"), dy, dx
+        error = np.abs(current[area] - reference[0][shifted])[valid]
+        return float(np.minimum(error, 30).mean()), dy, dx
+
     best = (float("inf"), 0, 0)
     for dy in shifts:
         for dx in shifts:
-            area = np.s_[8:height-8:2, 8:width-8:2]
-            shifted = np.s_[8+dy:height-8+dy:2, 8+dx:width-8+dx:2]
-            valid = ~(blocked[area] | reference[1][shifted])
-            if valid.any():
-                error = np.abs(current[area] - reference[0][shifted])[valid]
-                best = min(best, (float(np.minimum(error, 30).mean()), dy, dx))
+            trial = cost(dy, dx)
+            if np.isfinite(trial[0]):
+                best = min(best, trial)
+    if fine and np.isfinite(best[0]):
+        _, dy, dx = best
+        best = min(best, *(cost(y, x) for y in range(max(-8, dy-1), min(8, dy+1)+1)
+                          for x in range(max(-8, dx-1), min(8, dx+1)+1)))
     _, dy, dx = best
     gray = np.roll(reference[0], (-dy, -dx), axis=(0, 1))
     unavailable = np.roll(reference[1], (-dy, -dx), axis=(0, 1)).copy()
@@ -27,7 +38,7 @@ def align(reference, current, blocked):
     return gray, unavailable
 
 
-def align_tiles(reference, current, blocked):
+def align_tiles(reference, current, blocked, fine=False):
     """Align overlapping neighborhoods and transfer only their central tiles."""
     height, width = current.shape
     aligned = np.empty_like(current)
@@ -40,7 +51,7 @@ def align_tiles(reference, current, blocked):
             center = np.s_[top-y0:bottom-y0, left-x0:right-x0]
             tile = np.s_[top:bottom, left:right]
             bg, missing = align((reference[0][patch], reference[1][patch]),
-                                current[patch], blocked[patch])
+                                current[patch], blocked[patch], fine)
             aligned[tile] = bg[center]
             invalid[tile] = missing[center]
     return aligned, invalid
@@ -54,6 +65,10 @@ def main():
                         help="Try a smaller exclusion margin and weaker darkening threshold")
     parser.add_argument("--local-reference", action="store_true",
                         help="Align local tiles against the first four frames")
+    parser.add_argument("--fine-align", action="store_true",
+                        help="Refine the best coarse shift with one-pixel offsets")
+    parser.add_argument("--preserve-thin", action="store_true",
+                        help="Keep raw darkening votes before morphological opening")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     history = []
@@ -74,12 +89,13 @@ def main():
             votes = np.zeros_like(gray, dtype=np.uint8)
             references = history[:4] if args.local_reference else history[-4:]
             align_background = align_tiles if args.local_reference else align
+            delta, ratio = (9, 0.92) if args.near_edge else (16, 0.84)
             for ref in references:
-                background, invalid = align_background(ref, gray, blocked)
-                delta, ratio = (9, 0.92) if args.near_edge else (16, 0.84)
+                background, invalid = align_background(ref, gray, blocked, args.fine_align)
                 votes += (~invalid & (background - gray > delta) & (gray < ratio*background))
             result = search & ~blocked & (votes >= min(2, len(history)))
-            result = np.asarray(Image.fromarray(result).filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3)))
+            if not args.preserve_thin:
+                result = np.asarray(Image.fromarray(result).filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3)))
         history.append((gray, blocked))
         mask = Image.fromarray(result.astype(np.uint8) * 255)
         mask.save(args.output / f"{path.stem}.png")
