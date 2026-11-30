@@ -63,13 +63,20 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument("--near-edge", action="store_true",
                         help="Try a smaller exclusion margin and weaker darkening threshold")
-    parser.add_argument("--local-reference", action="store_true",
-                        help="Align local tiles against the first four frames")
+    local = parser.add_mutually_exclusive_group()
+    local.add_argument("--local-reference", action="store_true",
+                       help="Align local tiles against the first four frames")
+    local.add_argument("--recent-local", action="store_true",
+                       help="Align local tiles against the previous four frames")
+    parser.add_argument("--min-relative-row", type=float, default=0.35,
+                        help="Top of search relative to the height of the target mask")
     parser.add_argument("--fine-align", action="store_true",
                         help="Refine the best coarse shift with one-pixel offsets")
     parser.add_argument("--preserve-thin", action="store_true",
                         help="Keep raw darkening votes before morphological opening")
     args = parser.parse_args()
+    if not 0 <= args.min_relative_row <= 1:
+        parser.error("minimum relative row must be between 0 and 1")
     args.output.mkdir(parents=True, exist_ok=True)
     history = []
     stats = []
@@ -84,11 +91,11 @@ def main():
         if history and x.size:
             rows, cols = np.ogrid[:gray.shape[0], :gray.shape[1]]
             h = np.ptp(y) + 1
-            search = ((rows >= y.min() + 0.35*h) & (rows <= y.max() + 0.15*h)
+            search = ((rows >= y.min() + args.min_relative_row*h) & (rows <= y.max() + 0.15*h)
                       & (cols >= x.min() - 0.8*h) & (cols <= x.max() + 0.8*h))
             votes = np.zeros_like(gray, dtype=np.uint8)
             references = history[:4] if args.local_reference else history[-4:]
-            align_background = align_tiles if args.local_reference else align
+            align_background = align_tiles if args.local_reference or args.recent_local else align
             delta, ratio = (9, 0.92) if args.near_edge else (16, 0.84)
             for ref in references:
                 background, invalid = align_background(ref, gray, blocked, args.fine_align)

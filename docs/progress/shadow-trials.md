@@ -71,6 +71,40 @@ SAM 推理沿用现有 GPU 环境。规则与对照脚本主要依赖 Pillow 和
 
 对第 18–24 帧另做局部放大对照。第 20 帧在旧墙面标记的屏幕坐标邻域内，一像素细化的早期背景候选为 0 像素，最近三帧背景中至少两帧支持的变暗候选为 11 像素。对照中仍存在墙沿和纹理边界的杂点，旧坐标邻域不视为第 20 帧真值。结果位于 `outputs/shadow-cross-scene/wall-onset-recheck/candidate-review.png`。第 20 帧附近需要新的位置标记，才能区分实际投影与边缘配准误差。
 
+收到第 20 帧红色点标后，核对实际位置约为 (138, 68)。当帧人物框纵向为 40–154，旧候选搜索从 y=80.25 起，排除了此位置。诊断以第 16–19 帧为参照做局部精细对齐，暂时移除人物相对高度下限，并在至少两张参考图中满足绝对和相对亮度差时投票。第 20 帧候选与红色点标相交 17 像素，但周边纹理也有显著响应。此实验使用已知的无影参考时段，只用于检查位置和亮度，不能作为自动起始检测的成绩。更新后的放大图在 `outputs/shadow-cross-scene/wall-onset-recheck/marked-location-review.png`。
+
+#### 高处墙面自动分支与视频预览
+
+高处试验使用 `--recent-local` 对齐最近四帧，将搜索上界设为人物框高度的 10%，再在 10%–35% 的高度带挑选连续两帧重叠的分量。人工红点不参与选择，参考帧随时间滚动。保留开运算时，第 21 帧确认 30 像素种子；去掉开运算时，在第 9 帧误选了另一处较细的背景边缘。后续保留开运算。
+
+以第 21 帧种子运行 SAM，按局部变暗证据校验传播。默认回填两帧会在第 19 帧额外输出 9 像素；高处支路改用 `--backfill-frames 1`，只回填到两帧确认中的首帧。65 张二值掩码对比确认只改变第 19 帧。第 20 帧输出 30 像素，其中 15 个与红色点标重合。第 20–29 帧有候选，其余高处墙面掩码为空；停止时刻和完整轮廓仍待人工核对。近平台掩码保持原样，两个分支逐帧无重叠。该高度带仍是此样片的配置，并未自动发现所有可能落影面。
+
+在项目根目录激活已有 SAM 环境。以下沿用人物掩码，生成候选、传播结果和人工核对预览。
+
+```bash
+frames=datasets/processed/shadow-cross-scene/frames
+base=outputs/shadow-cross-scene
+people=$base/person/masks
+wall=$base/upper-opened-seed
+python src/shadow_detection/delayed_trial.py "$frames" "$people" "$base/delayed-upper-opened" \
+  --near-edge --recent-local --fine-align --min-relative-row 0.10
+python src/shadow_detection/delayed_trial.py "$frames" "$people" "$base/delayed-upper-raw" \
+  --near-edge --recent-local --fine-align --min-relative-row 0.10 --preserve-thin
+python src/shadow_detection/select_delayed_seed.py "$base/delayed-upper-opened" "$people" "$wall" \
+  --height-range 0.10 0.35
+start=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["prompt_frame"])' "$wall/selection.json")
+python scripts/sam2_smoke.py "$frames" weights/sam2.1_hiera_tiny.pt "$wall/sam" \
+  --mask "$wall/seed.png" --prompt-frame "$start"
+python src/shadow_detection/gated_platform_trial.py "$frames" "$wall/sam/masks" \
+  "$base/delayed-upper-opened" "$wall/gated-confirmed-pair" --start "$start" \
+  --backfill-evidence "$base/delayed-upper-raw" --backfill-frames 1
+python scripts/export_mask_preview.py "$frames" "$base/review-preview/high-wall-review.mp4" \
+  --fps 12 --layer Platform "$base/platform-auto-backfill/masks" lime \
+  --layer Upper-wall "$wall/gated-confirmed-pair/masks" magenta
+```
+
+MP4 左侧是原画面，右侧以半透明颜色叠加候选，绿色为近平台、紫色为高处墙面。导出脚本逐帧直接送入 FFmpeg。成片经全量解码验证，共 65 帧、12 FPS、约 5.42 秒、189482 字节。确认后可只删除 MP4，需要时用原掩码重新生成。
+
 ### 远墙与近平台的分支对照
 
 此历史对照按当时的第 9 帧远墙位置和第 10 帧近平台位置分别搜索。把候选高度范围开放为 `--height-range LOW HIGH`，设定远墙分支为 30%–45%，沿用近平台的 45%–85%。百分比是候选中心在人物框内相对顶部的图像高度，用作搜索先验。两个分支复用同一个人物点击与局部亮度对齐，独立确认并传播，最后逐帧取并集。墙面归属以最新更正为准。

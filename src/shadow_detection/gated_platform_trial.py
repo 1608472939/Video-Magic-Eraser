@@ -33,10 +33,10 @@ def reacquire(evidence, anchor, movement, pending):
     return (stable if stable.sum() >= 12 else np.zeros_like(stable)), candidate
 
 
-def backfill(frames, start, anchor, evidence, weak_evidence):
+def backfill(frames, start, anchor, evidence, weak_evidence, limit):
     """Recover up to two earlier frames after the seed has been confirmed."""
     recovered = {}
-    for index in range(start - 1, max(-1, start - 3), -1):
+    for index in range(start - 1, max(-1, start - limit - 1), -1):
         name = f"{frames[index].stem}.png"
         vicinity = nearby(anchor, 3)
         strong = read_mask(evidence / name) & vicinity
@@ -64,6 +64,8 @@ def main():
                         help="On the first evidence gap, retain only overlap with the last trusted mask")
     parser.add_argument("--backfill-evidence", type=Path,
                         help="Offline only: restore up to two frames before the confirmed seed")
+    parser.add_argument("--backfill-frames", type=int, choices=(1, 2), default=2,
+                        help="Limit restoration to the specified number of earlier frames")
     parser.add_argument("--weak-tail-evidence", type=Path,
                         help="After SAM goes empty, retain corroborated anchor pixels for up to two frames")
     args = parser.parse_args()
@@ -79,7 +81,8 @@ def main():
         name = f"{frames[args.start].stem}.png"
         confirmed = read_mask(args.track / name) & read_mask(args.evidence / name)
         if confirmed.any():
-            earlier_masks = backfill(frames, args.start, confirmed, args.evidence, args.backfill_evidence)
+            earlier_masks = backfill(frames, args.start, confirmed, args.evidence,
+                                     args.backfill_evidence, args.backfill_frames)
     previews, stats = [], []
     anchor = None
     missed = 0
