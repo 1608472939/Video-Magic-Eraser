@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--support-radius", type=int, default=3)
     parser.add_argument("--recover-thin", action="store_true",
                         help="Allow future-supported fine edges within two pixels of the anchor")
+    parser.add_argument("--close-gaps", action="store_true",
+                        help="Bridge small gaps without extending beyond the allowed platform neighborhood")
     args = parser.parse_args()
     if args.anchor_radius < 0 or args.support_radius < 0:
         parser.error("radii must be nonnegative")
@@ -63,6 +65,7 @@ def main():
             raise ValueError(f"background evidence or platform mask size differs at {frame.stem}")
         anchor = core | uncertain
         added = np.zeros_like(core)
+        gap_pixels = 0
         if anchor.any():
             future, stable = later_support(current, person, observations[index + 4:index + 9])
             nearby = dilate(anchor, args.anchor_radius)
@@ -70,13 +73,21 @@ def main():
             if args.recover_thin:
                 supported |= future & dilate(anchor, 2)
             added = nearby & ~person & ~core & supported
+            if args.close_gaps:
+                expanded = core | added
+                radius = min(3, max(1, int(np.sqrt(expanded.sum()) / 6)))
+                closed = np.asarray(Image.fromarray(dilate(expanded, radius)).filter(
+                    ImageFilter.MinFilter(2 * radius + 1)))
+                gaps = closed & nearby & ~person & ~expanded
+                added |= gaps
+                gap_pixels = int(gaps.sum())
         Image.fromarray((core | added).astype(np.uint8) * 255).save(masks / name)
         Image.fromarray(added.astype(np.uint8) * 255).save(additions / name)
-        stats.append((frame.stem, int(core.sum()), int(added.sum())))
+        stats.append((frame.stem, int(core.sum()), int(added.sum()), gap_pixels))
 
     with (args.output / "stats.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
-        writer.writerow(("frame", "core_pixels", "added_pixels"))
+        writer.writerow(("frame", "core_pixels", "added_pixels", "gap_pixels"))
         writer.writerows(stats)
 
 
