@@ -18,10 +18,9 @@ def write_png(path, image):
     path.write_bytes(data.tobytes())
 
 
-def prepare(frames, masks, workspace):
+def prepare(frames, masks, workspace, variants=("person", "joint")):
     frame_dir = workspace / "frames"
     frame_dir.mkdir(parents=True)
-    variants = ("person", "joint")
     for variant in variants:
         (workspace / variant).mkdir()
     for path in frames:

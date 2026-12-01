@@ -38,3 +38,23 @@ ProPainter 联调沿用 B 的 [性能入口](scripts/benchmark_propainter.py) �
 每组运行一次。ProPainter 计时含模型加载、推理及上游输出写入。两段样片的 OpenCV 四组与 ProPainter 两组均做了全量解码检查，三栏视频按原片、仅人物、人物与阴影并集排列。实测产物位于 `outputs/ab-integration/{left,shop}`，其中 `comparison.mp4` 为 OpenCV 对照，`propainter-gpu/comparison.mp4` 为 ProPainter 对照，日志与统计保存在同目录。
 
 定性抽查中，左向长影的联合组减少了脚边暗影，商铺第 10 帧的掩码内仍可见背包色残影，平台轮廓也有局部模糊。时序融合方面，和原二值阴影相比，左向长影固定权重增加/移除 730/1161 个像素，自适应增加/移除 69/103 个。商铺固定权重为 973/1012，自适应为 366/392。这些数字说明掩码改动幅度，质量仍需通过同步成片和参考数据核对。
+
+## 本机网页演示
+
+打开网页后，上传一段短片或加载「林荫路」样片。点击首帧里目标人物的身体，确认选点后点击「开始消除」。结束后可以在相同的播放位置切换原片和修复结果，或者下载 MP4。样片经过同一条推理流程，供答辩时现场演示。
+
+在仓库根目录的 WSL 终端中，使用已配置 SAM 2.1、CUDA PyTorch、ProPainter 推理依赖的 `.venv-sam2` 环境。按前文放置模型权重，系统需有带 `libx264` 的 FFmpeg 和 `ffprobe`。当前开发机的 OpenCV 等推理依赖位于 `third_party/ab-python`。首次运行时安装 Flask。
+
+```bash
+uv pip install --python .venv-sam2/bin/python --target third_party/demo-python \
+  --link-mode copy -r app/ui/requirements.txt
+```
+
+```powershell
+# 在仓库根目录的 PowerShell 中启动
+wsl.exe -e bash -lc 'export PYTHONPATH="$PWD/third_party/demo-python:$PWD/third_party/ab-python"; exec .venv-sam2/bin/python -m app.ui.server --port 8765'
+```
+
+浏览器打开 [本机演示](http://127.0.0.1:8765)。按 `Ctrl+C` 停止服务。文件保存在本机临时目录，服务正常退出时清理。演示接受 MP4、MOV、WebM，最长 12 秒，最大 50 MB。预览和结果统一为 12 FPS、长边最多 480 像素，原视频如有音轨则保留在导出的 MP4 中。
+
+网页使用首帧脚边接触带与主方向扩展来自动初始化阴影，并由 SAM 2.1 单独传播。没有接地候选时仍会修复人物。复杂平台和后出现的远处投影尚未接入网页的自动流程。结果取决于选点、掩码覆盖与 ProPainter 的重建质量。
