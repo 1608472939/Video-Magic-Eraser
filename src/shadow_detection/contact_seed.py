@@ -6,7 +6,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from geometry_trial import shadow_candidate
+if __package__:
+    from .geometry_trial import shadow_candidate
+else:
+    from geometry_trial import shadow_candidate
 
 
 def contact_seed(frame, person):

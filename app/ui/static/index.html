@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10121b">
+  <meta name="description" content="上传短视频，在首帧选中人物，预览目标及关联阴影的移除效果。">
+  <title>Video Magic Eraser · 视频消除</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-icon" aria-hidden="true"></span>Video Magic Eraser</div>
+      <span class="local-label"><i aria-hidden="true"></i>本机演示</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>视频<span>人物消除</span></h1>
+      <p>上传短片，在首帧点击想移除的人物。系统会追踪目标及符合条件的投影，并修复背景。</p>
+    </section>
+
+    <div class="workspace">
+      <section class="panel preview" aria-label="视频预览">
+        <div class="panel-header">
+          <h2 id="preview-title">视频预览</h2>
+          <span id="clip-meta" class="muted" hidden></span>
+          <div id="compare" class="tabs" hidden>
+            <button type="button" data-view="before" aria-pressed="false">原片</button>
+            <button type="button" data-view="result" aria-pressed="true">修复后</button>
+          </div>
+        </div>
+        <div class="stage" id="stage">
+          <div class="empty" id="empty">
+            <div class="film-frame" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
+            <strong>等待载入视频</strong>
+            <p>上传文件或打开项目样片</p>
+          </div>
+          <button class="frame" id="frame" type="button" aria-label="点击首帧上的目标人物。可用方向键移动选点。" hidden>
+            <img id="still" alt="视频首帧" draggable="false">
+            <span class="marker" id="marker" aria-hidden="true" hidden></span>
+          </button>
+          <video id="player" controls playsinline preload="metadata" hidden></video>
+        </div>
+        <div class="preview-footer">
+          <span id="preview-note">载入后会显示首帧，可直接点选人物。</span>
+          <span id="coord"></span>
+        </div>
+      </section>
+
+      <aside class="controls" aria-label="视频处理">
+        <section class="panel setup">
+          <h2>准备视频</h2>
+          <input id="file-input" type="file" accept=".mp4,.mov,.webm" hidden>
+          <button type="button" id="upload" class="upload">
+            <span class="upload-icon" aria-hidden="true">+</span>
+            <strong>选择视频</strong>
+            <span>也可拖放文件到这里</span>
+          </button>
+          <p class="limits">MP4、MOV、WebM · 最长 12 秒 · 50 MB 以内</p>
+          <button type="button" id="sample" class="sample">
+            <img src="/api/sample/cover" alt="">
+            <span><strong>林荫路</strong><small>打开项目样片 · 9.3 秒</small></span>
+            <span class="sample-play" aria-hidden="true"></span>
+          </button>
+        </section>
+
+        <section class="panel action">
+          <h2>移除人物</h2>
+          <p class="job-name" id="job-name" hidden></p>
+          <p id="status" class="status" role="status" aria-live="polite">先打开视频，再点击首帧中的人物身体。</p>
+          <progress id="progress" aria-label="处理进度" max="100" hidden></progress>
+          <button type="button" id="start" class="primary" disabled>开始消除</button>
+          <a id="download" class="primary download" hidden>下载修复视频</a>
+          <button type="button" id="reselect" class="plain" hidden>返回首帧重新选点</button>
+        </section>
+      </aside>
+    </div>
+    <footer>智能计算系统课程项目 <span>·</span> 上传和推理在本机进行</footer>
+  </main>
+</body>
+</html>
