@@ -57,12 +57,12 @@ wsl.exe -e bash -lc 'export PYTHONPATH="$PWD/third_party/demo-python:$PWD/third_
 
 浏览器打开 [本机演示](http://127.0.0.1:8765)。按 `Ctrl+C` 停止服务。文件保存在本机临时目录，服务正常退出时清理。演示接受 MP4、MOV、WebM，最长 12 秒，最大 50 MB。预览和结果统一为 12 FPS、长边最多 480 像素，原视频如有音轨则保留在导出的 MP4 中。
 
-网页使用首帧脚边接触带与主方向扩展来自动初始化阴影，并由 SAM 2.1 单独传播。没有接地候选时仍会修复人物。复杂平台和后出现的远处投影尚未接入网页的自动流程。结果取决于选点、掩码覆盖与 ProPainter 的重建质量。
+网页接受一次首帧人物点击。双脚可见且脚边有候选时，SAM 2.1 独立传播投影，人物出画后仍可修复长影。脚部裁切或未找到接地种子时，程序在最长边 320 像素的分析帧上对齐背景，在人物相对高度的三个区间自动寻找延迟投影，并按当前亮度证据校验。平台支路允许一次有证据的重新出现。
 
 ## Windows 启动与离线回填
 
 将 SAM 2.1 Tiny 权重置于 `weights/sam2.1_hiera_tiny.pt`，将配齐三份权重的 ProPainter 源码置于 `third_party/ProPainter`。此路径也可通过 Windows 目录联接指向现有的 ProPainter。使用包含 Flask、SAM 2.1 和 CUDA PyTorch 的 Python 环境。执行 `.\start-demo.ps1 -Python <Python绝对路径>`，必要时用 `-Runtime` 指定纯英文临时目录。
 
-网页推理和导出共用扩展后的人物掩码与阴影掩码的并集。人物边缘扩展量为长边 320 像素时 3 像素。
+网页将人物和投影边缘分别扩展后取并集，长边 320 像素时扩展半径分别为 4 和 2 像素。ProPainter 提供初步重建。导出时，从该视频的其他帧匹配同一处背景，对局部缩放、匹配点分布和多帧颜色一致性进行检查。可验证的表面优先使用连续的实拍纹理。移除接地长影时，程序从其他帧匹配同一段路面，并沿遮挡两侧可见的纹理方向补全树影。平台投影采用同一参考帧中的连续纹理；相邻帧已追踪区域附近仍显著偏暗的位置，可在多帧证据一致时额外修复。参考不足时，人物区域沿用模型重建，阴影区域由邻近表面插值。
 
-背景回填与局部色差校正仍以离线脚本提供。将 GitHub 联调发布中的两个对照 MP4 放入同一目录，以该目录为参数运行 `experiments/background_fill/shop_background_full.py` 和 `experiments/background_fill/ground_background.py`。店铺使用该样片的手工人物范围，林荫路使用仓库夹具的掩码。输出写回视频目录。
+旧版离线回填可用于复现历史对照。将 GitHub 联调发布中的两个对照 MP4 放入同一目录，以该目录为参数运行 `experiments/background_fill/shop_background_full.py` 和 `experiments/background_fill/ground_background.py`。店铺使用该样片的手工人物范围，林荫路使用仓库夹具的掩码。输出写回视频目录。

@@ -103,7 +103,13 @@ def erase(directory, point, report):
     import numpy as np
     from PIL import Image
 
-    from scripts.integrate_propainter import expand_mask, export_video, prepare
+    import cv2 as cv
+    from scripts.integrate_propainter import prepare, write_png
+    from scripts.integrate_repair import read_image, read_mask
+    from src.inpainting.observed_background import estimate
+    from src.inpainting.surface_reference import ShadowSurfaceRepair
+    from src.inpainting.scene_repair import composite, finish_surface, repair_masks
+    from src.shadow_detection.observed_shadow import delayed_shadows, visible_contact
     from src.shadow_detection.contact_seed import contact_seed
     from src.shadow_detection.extend_contact_seed import extend_seed
 
@@ -130,32 +136,24 @@ def erase(directory, point, report):
             seed = contact_seed(image, target)
             if seed.any():
                 seed = extend_seed(image, target, seed, dominant_side=True)
-        has_seed = bool(seed.any())
-        if has_seed:
+        images = [read_image(frame, cv.IMREAD_COLOR) for frame in frames]
+        people = [read_mask(work / "person/masks", frame.stem, target.shape) for frame in frames]
+        ground_contact = visible_contact(target, seed)
+        if ground_contact:
             seed_file = work / "seed.png"
             Image.fromarray(seed.astype(np.uint8) * 255).save(seed_file)
             run([*sam, work / "shadow", "--mask", seed_file], timeout=240)
+            shadows = [read_mask(work / "shadow/masks", frame.stem, target.shape) for frame in frames]
+        else:
+            shadows = delayed_shadows(frames, people, work / "delayed", CHECKPOINT, run)
 
         masks = work / "masks"
         joint = masks / "joint"
         joint.mkdir(parents=True)
-        shadow_frames = 0
-        for frame in frames:
-            name = frame.with_suffix(".png").name
-            person = work / "person/masks" / name
-            with Image.open(person) as person_mask:
-                foreground = np.asarray(person_mask.convert("L")) > 0
-            # Include mixed foreground/background pixels around the silhouette.
-            # Reuse this exact mask for inference and final compositing.
-            radius = max(1, round(max(foreground.shape) * 3 / 320))
-            repair_mask = expand_mask(foreground.astype(np.uint8) * 255, radius)
-            if has_seed:
-                with Image.open(work / "shadow/masks" / name) as shadow:
-                    shade = np.asarray(shadow.convert("L")) > 0
-                shadow_frames += int((shade & ~foreground).any())
-                repair_mask[shade] = 255
-            Image.fromarray(repair_mask).save(joint / name)
-
+        regions = [repair_masks(person, shadow) for person, shadow in zip(people, shadows)]
+        for frame, (_, _, mask) in zip(frames, regions):
+            write_png(joint / frame.with_suffix(".png").name, mask)
+        shadow_frames = sum(bool(np.any((s > 0) & (p == 0))) for p, s in zip(people, shadows))
         report("repair")
         inputs = work / "inputs"
         prepare(frames, masks, inputs, variants=("joint",))
@@ -165,12 +163,27 @@ def erase(directory, point, report):
             "--save_fps", FPS, "--fp16", "--subvideo_length", "24", "--mask_dilation", "0", "--save_frames",
         ], cwd=PROPAINTER, timeout=480)
 
+        restored = work / "restored"
+        restored.mkdir()
+
+        surfaces = ShadowSurfaceRepair(images, people, shadows, ground_contact)
+
+        def restore(index, background, valid):
+            model_frame = work / "repaired/frames/frames" / f"{index:04d}.png"
+            neural = read_image(model_frame, cv.IMREAD_COLOR)
+            body, shade, _ = regions[index]
+            result = composite(images[index], neural, background, valid, body, shade,
+                               surface_shadow=not ground_contact)
+            if not ground_contact and (body.any() or shade.any()):
+                result = finish_surface(images[index], result, body, shade)
+            result = surfaces.restore(index, result, body, shade)
+            write_png(restored / frames[index].with_suffix(".png").name, result)
+
+        estimate(images, people, shadows, restore)
         report("encoding")
-        intermediate = work / "intermediate.mp4"
-        export_video(frames, joint, work / "repaired/frames/frames", intermediate, FPS)
         encode_with_audio(["-framerate", FPS, "-i", frames[0].parent / "%05d.jpg"],
                           source, work / "before.mp4", len(frames))
-        encode_with_audio(["-i", intermediate], source, work / "result.mp4", len(frames))
+        encode_with_audio(["-framerate", FPS, "-i", restored / "%05d.png"], source, work / "result.mp4", len(frames))
         for name in ("before.mp4", "result.mp4"):
             (work / name).replace(directory / name)
     return shadow_frames
