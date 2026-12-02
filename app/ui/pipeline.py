@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -104,7 +103,7 @@ def erase(directory, point, report):
     import numpy as np
     from PIL import Image
 
-    from scripts.integrate_propainter import export_video, prepare
+    from scripts.integrate_propainter import expand_mask, export_video, prepare
     from src.shadow_detection.contact_seed import contact_seed
     from src.shadow_detection.extend_contact_seed import extend_seed
 
@@ -144,14 +143,18 @@ def erase(directory, point, report):
         for frame in frames:
             name = frame.with_suffix(".png").name
             person = work / "person/masks" / name
-            if not has_seed:
-                shutil.copyfile(person, joint / name)
-                continue
-            with Image.open(person) as person_mask, Image.open(work / "shadow/masks" / name) as shadow:
-                foreground = np.asarray(person_mask) > 0
-                shade = np.asarray(shadow) > 0
-            shadow_frames += int((shade & ~foreground).any())
-            Image.fromarray((foreground | shade).astype(np.uint8) * 255).save(joint / name)
+            with Image.open(person) as person_mask:
+                foreground = np.asarray(person_mask.convert("L")) > 0
+            # Include mixed foreground/background pixels around the silhouette.
+            # Reuse this exact mask for inference and final compositing.
+            radius = max(1, round(max(foreground.shape) * 3 / 320))
+            repair_mask = expand_mask(foreground.astype(np.uint8) * 255, radius)
+            if has_seed:
+                with Image.open(work / "shadow/masks" / name) as shadow:
+                    shade = np.asarray(shadow.convert("L")) > 0
+                shadow_frames += int((shade & ~foreground).any())
+                repair_mask[shade] = 255
+            Image.fromarray(repair_mask).save(joint / name)
 
         report("repair")
         inputs = work / "inputs"

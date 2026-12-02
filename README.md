@@ -58,3 +58,11 @@ wsl.exe -e bash -lc 'export PYTHONPATH="$PWD/third_party/demo-python:$PWD/third_
 浏览器打开 [本机演示](http://127.0.0.1:8765)。按 `Ctrl+C` 停止服务。文件保存在本机临时目录，服务正常退出时清理。演示接受 MP4、MOV、WebM，最长 12 秒，最大 50 MB。预览和结果统一为 12 FPS、长边最多 480 像素，原视频如有音轨则保留在导出的 MP4 中。
 
 网页使用首帧脚边接触带与主方向扩展来自动初始化阴影，并由 SAM 2.1 单独传播。没有接地候选时仍会修复人物。复杂平台和后出现的远处投影尚未接入网页的自动流程。结果取决于选点、掩码覆盖与 ProPainter 的重建质量。
+
+## Windows 启动与离线回填
+
+将 SAM 2.1 Tiny 权重置于 `weights/sam2.1_hiera_tiny.pt`，将配齐三份权重的 ProPainter 源码置于 `third_party/ProPainter`。此路径也可通过 Windows 目录联接指向现有的 ProPainter。使用包含 Flask、SAM 2.1 和 CUDA PyTorch 的 Python 环境。执行 `.\start-demo.ps1 -Python <Python绝对路径>`，必要时用 `-Runtime` 指定纯英文临时目录。
+
+网页推理和导出共用扩展后的人物掩码与阴影掩码的并集。人物边缘扩展量为长边 320 像素时 3 像素。
+
+背景回填与局部色差校正仍以离线脚本提供。将 GitHub 联调发布中的两个对照 MP4 放入同一目录，以该目录为参数运行 `experiments/background_fill/shop_background_full.py` 和 `experiments/background_fill/ground_background.py`。店铺使用该样片的手工人物范围，林荫路使用仓库夹具的掩码。输出写回视频目录。

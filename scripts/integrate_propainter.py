@@ -18,6 +18,14 @@ def write_png(path, image):
     path.write_bytes(data.tobytes())
 
 
+def expand_mask(mask, radius):
+    if radius == 0:
+        return mask
+    size = 2 * radius + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    return cv2.dilate(mask, kernel)
+
+
 def prepare(frames, masks, workspace, variants=("person", "joint")):
     frame_dir = workspace / "frames"
     frame_dir.mkdir(parents=True)
